@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EPB Swap</title>
+  <style>
+    body {background:#0f0f0f;color:#fff;font-family:sans-serif;text-align:center;padding:20px;}
+    h1 {font-size:24px;margin:20px 0;}
+    .swap-box {
+      max-width:420px;margin:20px auto;background:#121212;color:#fff;
+      padding:16px;border-radius:16px;border:1px solid #2a2a2a;
+      box-shadow:0 8px 25px rgba(0,0,0,.4)
+    }
+    .swap-box h2 {margin:0 0 8px;font-size:18px}
+    .row {display:flex;gap:8px;margin:8px 0}
+    .row > * {flex:1}
+    select,input {
+      width:100%;padding:10px;border-radius:12px;
+      border:1px solid #333;background:#1c1c1c;color:#fff;font-size:14px
+    }
+    button {width:100%;padding:12px;margin-top:10px;border:none;
+      border-radius:12px;background:#3b82f6;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .status{font-size:12px;opacity:.7;margin-top:6px}
+  </style>
+</head>
+<body>
+
+<h1>🔥 Kup EPB w przedsprzedaży!</h1>
+
+<div class="swap-box">
+  <h2>Swap (PancakeSwap V2 / BSC)</h2>
+  <div class="row">
+    <select id="fromToken">
+      <option value="0x914f5Ad9A95eE95eF39Fb29CDe2aDd684d9CD6ab" selected>EPB</option>
+      <option value="0x55d398326f99059fF775485246999027B3197955">USDT</option>
+      <option value="0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c">WBNB</option>
+    </select>
+    <input id="fromAmount" placeholder="0.0">
+  </div>
+  <div class="row">
+    <select id="toToken">
+      <option value="0x55d398326f99059fF775485246999027B3197955" selected>USDT</option>
+      <option value="0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c">WBNB</option>
+      <option value="0x914f5Ad9A95eE95eF39Fb29CDe2aDd684d9CD6ab">EPB</option>
+    </select>
+    <input id="toAmount" placeholder="0.0" disabled>
+  </div>
+  <button id="connectBtn">Połącz MetaMask</button>
+  <button id="approveBtn" disabled>Zatwierdź token</button>
+  <button id="swapBtn" disabled>Wymień</button>
+  <div class="status" id="status">Status: niepołączony</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+<script>
+(async()=>{
+  const BSC=56;
+  const ROUTER="0x10ED43C718714eb63d5aA57B78B54704E256024E";
+  const ERC20_ABI=[
+    "function decimals()view returns(uint8)",
+    "function symbol()view returns(string)",
+    "function approve(address,uint256)returns(bool)",
+    "function allowance(address,address)view returns(uint256)"
+  ];
+  const ROUTER_ABI=[
+    "function getAmountsOut(uint amountIn,address[] calldata path)view returns(uint[] memory amounts)",
+    "function swapExactTokensForTokens(uint amountIn,uint amountOutMin,address[] calldata path,address to,uint deadline) returns(uint[] memory)"
+  ];
+  let provider,signer,account,router;
+  const s=document.getElementById("status");
+  const fTok=document.getElementById("fromToken");
+  const tTok=document.getElementById("toToken");
+  const fAmt=document.getElementById("fromAmount");
+  const tAmt=document.getElementById("toAmount");
+  const btnC=document.getElementById("connectBtn");
+  const btnA=document.getElementById("approveBtn");
+  const btnS=document.getElementById("swapBtn");
+
+  async function connect(){
+    if(!window.ethereum)return alert("Zainstaluj MetaMask");
+    provider=new ethers.providers.Web3Provider(window.ethereum);
+    const net=await provider.getNetwork();
+    if(net.chainId!==BSC){
+      await ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x38'}]});
+    }
+    await provider.send("eth_requestAccounts",[]);
+    signer=provider.getSigner();
+    account=await signer.getAddress();
+    router=new ethers.Contract(ROUTER,ROUTER_ABI,signer);
+    s.textContent="Połączono: "+account.slice(0,6)+"…"+account.slice(-4);
+    btnA.disabled=false;btnS.disabled=false;btnC.disabled=true;
+  }
+  btnC.onclick=connect;
+
+  async function quote(){
+    if(!provider||!fAmt.value)return;
+    try{
+      const decF=await new ethers.Contract(fTok.value,ERC20_ABI,provider).decimals();
+      const decT=await new ethers.Contract(tTok.value,ERC20_ABI,provider).decimals();
+      const amountIn=ethers.utils.parseUnits(fAmt.value,decF);
+      const out=await router.getAmountsOut(amountIn,[fTok.value,tTok.value]);
+      tAmt.value=ethers.utils.formatUnits(out[out.length-1],decT);
+    }catch{tAmt.value="";}
+  }
+  fAmt.oninput=quote;fTok.onchange=quote;tTok.onchange=quote;
+
+  async function approve(){
+    const token=new ethers.Contract(fTok.value,ERC20_ABI,signer);
+    const amt=ethers.utils.parseUnits(fAmt.value||"0",await token.decimals());
+    const tx=await token.approve(ROUTER,amt);
+    s.textContent="Zatwierdzanie…";await tx.wait();s.textContent="Approve OK";
+  }
+  btnA.onclick=approve;
+
+  async function swap(){
+    const token=new ethers.Contract(fTok.value,ERC20_ABI,provider);
+    const decF=await token.decimals(),decT=await new ethers.Contract(tTok.value,ERC20_ABI,provider).decimals();
+    const amountIn=ethers.utils.parseUnits(fAmt.value,decF);
+    const amounts=await router.getAmountsOut(amountIn,[fTok.value,tTok.value]);
+    const minOut=amounts[1].mul(99).div(100);
+    const tx=await router.swapExactTokensForTokens(amountIn,minOut,[fTok.value,tTok.value],account,Math.floor(Date.now()/1000)+60*20);
+    s.textContent="Wymiana…";await tx.wait();s.textContent="Swap zakończony ✔";
+  }
+  btnS.onclick=swap;
+})();
+</script>
+
+</body>
+</html>
